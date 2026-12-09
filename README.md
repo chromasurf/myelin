@@ -1,4 +1,10 @@
+<p align="center">
+  <a href="https://www.chromasurf.com/open-source"><img src="assets/images/myelin-icon.svg" width="112" height="112" alt="myelin"></a>
+</p>
+
 # myelin
+
+Project site: [chromasurf.com/open-source](https://www.chromasurf.com/open-source)
 
 `myelin` injects JavaScript and CSS into every web session of the [Cog](https://github.com/Igalia/cog) kiosk browser on Nerves. It ships as a WPE WebKit web process extension – a small `.so` that Cog loads via `--web-extensions-dir`.
 
