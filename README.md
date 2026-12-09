@@ -1,27 +1,23 @@
 # myelin
 
-The kiosk UI layer for Nerves. Loads scripts (JS + CSS) into every web session of
-the [Cog](https://github.com/Igalia/cog) kiosk browser.
+`myelin` injects JavaScript and CSS into every web session of the [Cog](https://github.com/Igalia/cog) kiosk browser on Nerves. It ships as a WPE WebKit web process extension – a small `.so` that Cog loads via `--web-extensions-dir`.
 
-It ships as a WPE WebKit **web process extension**: a small `.so` that Cog loads via `--web-extensions-dir`.
+> [Myelin](https://en.wikipedia.org/wiki/Myelin) is the sheath around a nerve fibre that speeds up electrical impulses along it.
 
-> [Myelin](https://en.wikipedia.org/wiki/Myelin) is the sheath around a nerve fibre and increases the rate at which electrical impulses pass along.
+## Not a Chrome extension
 
-## This is not a Chrome extension
-
-The manifest format is very loosely modelled after the WebExtension MV3 manifest. WebKit contains the Safari-style WebExtension machinery in its source tree but exposes no GLib bindings for it — those are Cocoa-only. So there is no `chrome.*`, no `browser.*`, no background page, no permissions model.
-
-This is an injected `<script>` tag in the page.
-
+The manifest format is loosely modelled on WebExtension MV3, but WebKit only exposes its Safari-style WebExtension API through Cocoa bindings, not GLib. There is no `chrome.*`, no `browser.*`, no background page, and no permissions model. Each script runs as an injected `<script>` in the page.
 
 ## Installation
+
+Add `myelin` to your dependencies:
 
 ```elixir
 # mix.exs
 {:myelin, "~> 0.1.1"}
 ```
 
-Now add the supplied `Myelin.browser_args/0` and `Myelin.browser_env/1` to the cog startup.
+Pass `Myelin.browser_args/0` and `Myelin.browser_env/1` when starting Cog:
 
 ```elixir
 args = ["--platform=drm", url] ++ Myelin.browser_args()
@@ -30,7 +26,7 @@ env = [{"XDG_RUNTIME_DIR", runtime_dir}] ++ Myelin.browser_env()
 MuonTrap.Daemon.start_link("cog", args, env: env)
 ```
 
-Then switch on what you want:
+Enable the scripts you want:
 
 ```elixir
 # config/runtime.exs
@@ -41,74 +37,66 @@ config :myelin,
   }
 ```
 
-Done. Neither the bundled scripts nor your own are enabled by default: a kiosk that
-configures nothing gets no scripts.
+Nothing runs by default – neither bundled scripts nor your own. A kiosk without script configuration stays clean.
 
-_On the Nerves host the native build is skipped and `browser_args/0` returns `[]`._
+_On the Nerves host, the native build is skipped and `browser_args/0` returns `[]`._
 
-## Where scripts come from
+## Script search path
 
-`MYELIN_PATH` is a colon-separated list of directories. Each subdirectory containing a `manifest.json` is one script, identified by
-its directory name — **that name is the script id**, and everything else refers to it by that.
+`MYELIN_PATH` is a colon-separated list of directories. Each subdirectory containing a `manifest.json` defines one script, and its directory name is the script ID used everywhere else.
 
-| Directory | What it is |
+| Directory | Purpose |
 |---|---|
-| `priv/scripts` inside this library | the ones that come with the library. On the search path automatically. |
-| `priv/myelin` of your application | what you wrote, and what you copied to change |
-| custom like `/data/myelin` | for iterating on a device without a firmware build |
+| `priv/scripts` inside `myelin` | Bundled scripts, included on the search path automatically. |
+| `priv/myelin` in your app | Custom scripts and copied bundled scripts. |
+| Extra directories such as `/data/myelin` | On-device iteration without rebuilding firmware. |
 
-**Later entries win.** A directory with the same name further right replaces the
-earlier one entirely, which is what makes copying work: your copy of `keyboard`
-shadows the one that ships.
+Later entries override earlier ones completely. A script with the same directory name further right replaces the bundled version, which is how overriding a built-in script works:
 
 ```elixir
 config :myelin, extra_dirs: ["/data/myelin"]
 ```
 
-### The scripts
+### Bundled scripts
 
-| Script | What it does |
+| Script | Description |
 |---|---|
-| `keyboard` | Touch keyboard, US ANSI or German. Two symbol levels, caps lock, numeric keypad, light/dark. No keyboard for fields with `inputmode="none"`. |
-| `screensaver` | Bouncing Nerves logo, optional clock. |
-| `statusbar` | Fixed strip at the top: clock, URL, connection. |
-| `navbar` | Back, forward, home, reload, address. Claims the top edge, as `statusbar` does — run one. |
-| `offline-banner` | Banner while the connection is down. Optional probe URL. |
-| `domain-block` | Covers a page that is not on the allowlist. **Not a network filter** — see below. |
-| `debug-overlay` | URL, viewport, FPS, JS heap, loaded scripts, last JS errors. Three taps bottom-left. |
-| `tap-to-top` | Tap the top edge, the page springs back up. |
+| `keyboard` | Touch keyboard (US ANSI or German) with two symbol levels, caps lock, numeric keypad, and light/dark themes. Ignores fields with `inputmode="none"`. |
+| `screensaver` | Bouncing Nerves logo with optional clock. |
+| `statusbar` | Fixed top strip showing clock, URL, and connection state. |
+| `navbar` | Back, forward, home, reload, and address bar. Occupies the top edge like `statusbar` – enable one or the other. |
+| `offline-banner` | Banner shown while offline, with an optional probe URL. |
+| `domain-block` | Covers pages outside the allowlist. Not a network filter (see below). |
+| `debug-overlay` | Shows URL, viewport, FPS, JS heap, loaded scripts, and recent JS errors. Opens with three taps in the bottom-left corner. |
+| `tap-to-top` | Tapping the top edge scrolls the page back to the top. |
 
-`ideas/` holds four more that **do not ship**.
+Four additional prototypes live in `ideas/` and are not shipped with the package.
 
-### Copying one to change it
+### Customising a bundled script
 
-You do not need to copy anything to *run* it. Copy when you want to **edit**:
+You do not need to copy a script just to run it. Copy one only when you want to edit it:
 
 ```bash
-mix myelin.copy              # lists the scripts
+mix myelin.copy              # list available scripts
 mix myelin.copy keyboard     # copy into priv/myelin
 ```
 
-A copied script is yours: it will not be touched by an upgrade, and it replaces the
-bundled version because its directory sits later on the search path. It still has to
-be switched on.
+A copied script belongs to your application, stays untouched on upgrades, and shadows the bundled version because `priv/myelin` sits later on the search path. You still need to enable it in config.
 
 ### Iterating on a device
 
-Changing a script does not need a firmware build if the writable partition is on the
-search path. Nerves devices expose an SSH subsystem for file transfer:
+With a writable directory on `extra_dirs`, you can push script changes straight to a running Nerves device over SSH without rebuilding firmware:
 
 ```bash
 scp -O priv/myelin/keyboard/keyboard.js \
     nerves.local:/data/myelin/keyboard/keyboard.js
 ```
 
-Create the directory first over an IEx session if it is not there
-(`File.mkdir_p!/1`), then restart Cog so the web process re-reads the manifests.
+Create the target directory once in IEx (`File.mkdir_p!/1`), copy the files, and restart Cog so the web process reloads the manifests.
 
 ## Configuration
 
-Device-wide, in your application's config. This is the layer that always applies:
+Application config sets the baseline for the whole device:
 
 ```elixir
 # config/runtime.exs, or config/target.exs in a Nerves project
@@ -121,9 +109,9 @@ config :myelin,
   }
 ```
 
-The keys under `scripts` are directory names.
+The keys under `scripts` match script directory names.
 
-**If you control the page being shown**, you can also configure per page, with meta tags:
+Pages you control can override settings per page using `<meta>` tags:
 
 ```html
 <meta name="myelin-screensaver-idle" content="30">
@@ -132,28 +120,25 @@ The keys under `scripts` are directory names.
 <meta name="myelin-disable" content="keyboard">
 ```
 
-A tag is only read if the page's origin appears in `trusted_origins`, which starts
-empty. Anywhere else the device configuration is the whole story — so a kiosk that
-wanders onto a page you do not control cannot be reconfigured by it.
+Meta tags are read only when the page's origin is listed in `trusted_origins`, which is empty by default. On any other origin, only the device configuration applies, so third-party pages cannot reconfigure the kiosk.
 
-### Where a setting comes from
+### Precedence
 
-Three places, least specific first, each overriding the one before it key by key:
+Settings merge key by key from least to most specific:
 
-1. The default in the script
+1. The default passed to `ctx.config/2` in the script
 2. Your `config :myelin`
-3. A meta tag on the page
-
+3. `<meta>` tags on a trusted page
 
 ## Writing a script
 
-There is not much of a format. A script is a plain `.js` file, and the file body is the script — the myelin loader already wraps it in a function of its own, so a top-level `var` belongs to your script and cannot collide with another's.
+A script is a plain `.js` file. The loader wraps each file in its own function and passes `ctx`:
 
-`ctx` is a script 'global' with helpers to read the configuration at runtime and to
-emit and subscribe to JavaScript and LiveView events — though a plain
-`addEventListener` works just as well.
+```js
+(function (ctx) {"use strict"; /* your file */ })(prelude("keyboard", true, {…}, ""))
+```
 
-For example:
+Top-level `var` declarations stay scoped to the script and cannot collide with other scripts or the page. `ctx` provides helpers for reading configuration and exchanging events with other scripts and LiveView, though plain `addEventListener` works as well:
 
 ```js
 /*
@@ -182,45 +167,39 @@ function show() {
 ctx.on("screensaver:show", show);
 ```
 
-| | |
+| Helper | Behaviour |
 |---|---|
-| `ctx.config(name, default)` | a setting — see below |
-| `ctx.on(name, handler)` | listen for `myelin:<name>` **and** `phx:myelin:<name>`, so it does not matter whether another script or your application sent it |
-| `ctx.emit(name, detail)` | dispatch `myelin:<name>` on `window`, and push it to a LiveView if the page has one |
-| `ctx.css` | the text of the manifest's `shadow_css` files, for a script that builds its own shadow root |
+| `ctx.config(name, default)` | Reads a setting using the type of `default` (see below). |
+| `ctx.on(name, handler)` | Listens for both `myelin:<name>` and `phx:myelin:<name>`, regardless of whether another script or LiveView sent it. |
+| `ctx.emit(name, detail)` | Dispatches `myelin:<name>` on `window` and pushes it to LiveView if present. |
+| `ctx.css` | Contains the text of any `shadow_css` files declared in the manifest. |
 
-A script runs once per page load and nothing ever removes it again. By then the DOM is parsed, though images may still be loading — if you need `load`, listen for it yourself, the same goes for LiveView pages updates.
+Each script runs once per page load and is never torn down. By the time it executes, the DOM is parsed, though images may still be loading. If you need `load` or LiveView patch hooks, listen for them explicitly.
 
-### `ctx.config` and the default you pass
+### `ctx.config` types
 
-The default is the value you fall back to, and it also **decides how the value is
-read.** A meta tag can only ever carry a string, while the device configuration
-carries real numbers, booleans and lists, so `%{numbers: true}` and `content="1"`
-have to mean the same thing.
+The fallback passed to `ctx.config` also determines how string values from `<meta>` tags are parsed, so `%{numbers: true}` in Elixir config and `content="1"` in HTML behave identically:
 
-| Default | What arrives |
+| Fallback | Parsed as |
 |---|---|
-| `120` | a number; unreadable values fall back rather than becoming `NaN` |
-| `false` | a boolean; `true`, `"1"` and `"true"` all count |
-| `["clock"]` | an array; a string is split on whitespace and commas |
-| `"auto"` | a string, so a configured number still compares as one |
+| `120` | Number; unparseable values fall back instead of returning `NaN`. |
+| `false` | Boolean; `true`, `"1"`, and `"true"` evaluate to `true`. |
+| `["clock"]` | Array; strings are split on whitespace and commas. |
+| `"auto"` | String, even if the configured value looks like a number. |
 
+### Script-to-script events
 
-### Scripts can talk to each other
+`ctx.emit` and `ctx.on` use standard `CustomEvent` instances on `window`. For example, `offline-banner` listens for `statusbar:ready` so it can position itself below the bar, and `statusbar` listens for `screensaver:show` to dim itself.
 
-`ctx.emit` and `ctx.on` are ordinary `CustomEvent`s on `window`.
+You pass the bare name (`ctx.emit("screensaver:show")`), and `myelin` prefixes it with `myelin:` so overlay events do not collide with page events.
 
-For example `offline-banner` listens for `statusbar:ready` to sit below the bar rather than under it; `statusbar` listens for `screensaver:show` to dim itself.
+### LiveView integration
 
-You pass the bare name — `emit("screensaver:show")` and emit adds a `myelin:` namespace prefix, because `window` belongs to the page, and a kiosk overlay UI must not collide with the page's events.
+Scripts and LiveView communicate in both directions without a custom JS hook, using the same `myelin:`-prefixed event names.
 
-### Talking to a LiveView
+**Scripts to LiveView:** `ctx.emit` dispatches to other scripts and pushes to LiveView via `liveSocket.js().push`. This requires LiveView 1.1 or newer (which marks the root element with `[data-phx-main]`). On pages without LiveView, the push is a no-op. Replies are not supported; use a regular hook if you need `{:reply, …}`.
 
-Both directions work without writing a hook, and the event name is the same one in both — `myelin:` plus what the script called it.
-
-**Scripts → application.** `ctx.emit` announces to the other scripts *and* pushes to the LiveView, over the client's public `liveSocket.js().push`. It needs an element belonging to the view — `[data-phx-main]`, which every LiveView page has — so it needs LiveView 1.1 or newer. On a page with no LiveView it is a no-op. There is no reply: if you need `{:reply, …}`, use a real hook.
-
-**Application → scripts.** `push_event` arrives as a `window` event named `phx:` plus the name you sent, and `ctx.on` listens for that alongside the plain one.
+**LiveView to scripts:** `push_event/3` arrives on `window` as `phx:<name>`, which `ctx.on` subscribes to automatically.
 
 ```elixir
 def handle_event("myelin:screensaver:show", _params, socket) do
@@ -229,36 +208,19 @@ def handle_event("myelin:screensaver:show", _params, socket) do
 end
 
 def handle_event("myelin:" <> _event, _params, socket) do
-  # statusbar:ready, navbar:ready, and whatever a script announces next
+  # statusbar:ready, navbar:ready, and other script events
   {:noreply, socket}
 end
 
-# and to drive one from Elixir
+# drive a script from Elixir
 {:noreply, push_event(socket, "myelin:screensaver:hide", %{})}
 ```
 
-_Now your kiosk can dim the panel when the screensaver comes on._
-
-
-## What surrounds a script
-
-Each script is wrapped in its own function and called with `ctx`:
-
-```js
-(function (ctx) {"use strict"; /* your file */ })(prelude("keyboard", true, {…}, ""))
-```
-
-This way top-level `var`s belong to the script and two scripts cannot
-collide.
-
-
 ## Shadow roots
 
-If your script draws something on pages you do not control, it's best to put it in a shadow root; the page's CSS then cannot change it, and yours cannot reach the page either.
+When rendering UI on pages you do not control, mount it inside a shadow root so page styles cannot leak in and your styles cannot affect the page.
 
-List the stylesheet under `shadow_css` instead of `css` in the manifest, and it
-arrives as text on `ctx.css` rather than being injected — attaching it to the shadow
-root is then up to your script.
+List the stylesheet under `shadow_css` instead of `css` in the manifest. `myelin` skips automatic injection and exposes the stylesheet text on `ctx.css`:
 
 ```json
 { "shadow_css": ["display-lock.css"] }
@@ -276,7 +238,6 @@ root.appendChild(style);
 
 document.body.appendChild(host);
 ```
-
 
 ## Manifest format
 
@@ -302,44 +263,38 @@ document.body.appendChild(host);
 
 | Key | Notes |
 |---|---|
-| `matches` | Chrome match patterns, plus `<all_urls>`. Required — without one the script never runs. |
-| `exclude_matches` | Wins over `matches`. |
-| `js` / `css` | File names relative to the manifest directory. A subdirectory is allowed; `..` is not. |
-| `shadow_css` | Stylesheets the script receives as text instead of having them injected — see *Shadow roots*. |
-| `run_at` | When the script runs — see below. Default `document_end`. |
-| `all_frames` | Only meaningful for `document_start` — see limitations. |
-| `enabled` | Defaults to `false`: nothing runs until it is asked for. |
-| `config` | Default settings. A script passes its own defaults to `ctx.config`, so none of the shipped ones use this. |
+| `matches` | Chrome match patterns plus `<all_urls>`. Required – without it, the script never runs. |
+| `exclude_matches` | Overrides `matches`. |
+| `js` / `css` | Paths relative to the manifest directory. Subdirectories are allowed; `..` is rejected. |
+| `shadow_css` | Stylesheets delivered as text on `ctx.css` instead of being injected (see *Shadow roots*). |
+| `run_at` | Injection timing (see below). Defaults to `document_end`. |
+| `all_frames` | Only meaningful with `document_start`. |
+| `enabled` | Defaults to `false`. |
+| `config` | Default settings. Bundled scripts pass defaults directly to `ctx.config` instead. |
 
 ### `run_at`
 
-| Value | When it runs | Use it for |
+| Value | Timing | Use for |
 |---|---|---|
-| `document_start` | Before the page is parsed. Fires once per frame, as soon as the JS context exists. | Overriding something before page scripts see it. There is no DOM yet: no `document.body`, and usually no `<meta>` tags either. |
-| `document_end` | Once the DOM is parsed — images may still be loading. **Default.** | Almost everything. All the shipped scripts use it. |
-| `document_idle` | One event-loop turn after `document_end`. | Work heavy enough that you would rather not delay the page becoming usable. |
+| `document_start` | Before the page is parsed, once per frame as soon as the JS context exists. | Overriding APIs before page scripts run. No DOM, `document.body`, or `<meta>` tags exist yet. |
+| `document_end` | After the DOM is parsed while images may still load. **Default.** | Almost all scripts, including every bundled one. |
+| `document_idle` | One event-loop turn after `document_end`. | Heavier setup that should not delay initial interaction. |
 
-
-**Meta tags need `document_end` or later.** At `document_start` the `<head>` is typically not parsed yet, so neither a script nor the loader can read the page's configuration.
-
+Meta tags require `document_end` or later, because `<head>` is not parsed yet at `document_start`.
 
 ### Match patterns
 
-Standard Chrome syntax — `<scheme>://<host><path>`, `*` as scheme means http or
-https, a leading `*.` in the host also matches the bare domain. A port is allowed.
+`myelin` uses standard Chrome match syntax: `<scheme>://<host><path>`. `*` as the scheme matches `http` and `https`, a leading `*.` in the host also matches the bare domain, and ports are allowed.
 
 ## Notes on individual scripts
 
-### `domain-block` is not a network filter
+### `domain-block`
 
-At `document_end` the page has already loaded: its requests went out, its scripts
-ran, its trackers fired. What `domain-block` does is stop someone at the terminal
-from *using* it. For real blocking, Cog takes `--content-filter` with a
-`WebKitUserContentFilter` rule set, which refuses the requests in the first place.
+`domain-block` is not a network filter. By `document_end`, the page has already loaded and its requests, scripts, and trackers have run. `domain-block` only prevents someone at the terminal from interacting with the page. For real request blocking, pass `--content-filter` with a `WebKitUserContentFilter` rule set to Cog.
 
-### A page with its own onscreen keyboard
+### Skipping pages with their own keyboard
 
-A kiosk shows two kinds of page: your application, which may have its own onscreen input handling, and whatever else it is pointed at, which has none. Two conflicting keyboards are not ideal, so the keyboard can be told to stand aside.
+If your own application renders its own touch keyboard while external pages still need `myelin`'s keyboard, exclude your hosts with `skip`:
 
 ```elixir
 scripts: %{
@@ -350,20 +305,17 @@ scripts: %{
 }
 ```
 
-### Using a different keyboard
+### Replacing the keyboard
 
-
-If you need a more full featured keyboard, swap in a library such as
-[simple-keyboard](https://github.com/hodgef/simple-keyboard) and write the input layer yourself.
-
+If you need a different keyboard implementation, drop in a library such as [simple-keyboard](https://github.com/hodgef/simple-keyboard) and wire up the input handling in a custom script.
 
 ## Building scripts with the asset pipeline
 
-There is more than one way to write a script.
+You can author scripts as plain `.js` and `.css` files with no build step, or compile them with esbuild and Tailwind.
 
-**1. By hand.** Just one `.js`, one `.css`. No precompiler.
+### esbuild
 
-**2. esbuild**, for modern JS or TypeScript:
+For modern JavaScript or TypeScript:
 
 ```elixir
 # config/config.exs
@@ -382,17 +334,10 @@ config :esbuild,
 { "js": ["build/branding.js"] }
 ```
 
-- **`--format=iife`**, and no `--global-name`. Each file is evaluated as a plain
-  script, so top-level `import`/`export` will not work, and `--global-name` would
-  write to `window`.
-- **Output into `build/`**, gitignored, with the hand-written `manifest.json` beside
-  it. A manifest may name a subdirectory; it may not leave the script's own
-  directory.
-- **`--sourcemap=inline` while developing**, off for the release: the map is base64
-  and gets injected with every page load. External maps cannot work at all — the
-  script never goes over HTTP.
-- `ctx` is a wrapper parameter, not a global, so esbuild leaves the free reference
-  alone. For TypeScript:
+- Use **`--format=iife`** without `--global-name`. Files execute as plain scripts, so top-level `import`/`export` fails and `--global-name` would pollute `window`.
+- Write compiled files into a gitignored **`build/`** directory alongside the hand-written `manifest.json`. Manifests may reference subdirectories, but cannot traverse outside the script directory.
+- Use **`--sourcemap=inline`** only during development. Inline maps are base64-encoded into every page load, and external maps cannot be fetched because scripts are not served over HTTP.
+- `ctx` is a wrapper parameter rather than a global, so esbuild leaves references to it intact. For TypeScript, declare it once:
 
   ```ts
   declare const ctx: {
@@ -403,7 +348,9 @@ config :esbuild,
   }
   ```
 
-**3. Tailwind.** Because the CSS is injected into someone else's page, you'll have to add a new layer.
+### Tailwind
+
+Because styles are injected into arbitrary pages, isolate Tailwind in its own layer and prefix:
 
 ```css
 @layer theme, utilities;
@@ -413,25 +360,15 @@ config :esbuild,
 @source "../js/myelin/**/*.{js,ts}";
 ```
 
-- **No preflight.** The reset (`*, ::before, ::after { box-sizing: border-box; margin:
-  0 }`, heading sizes, `img { display: block }`) would land on `apple.com` as readily
-  as on your own app. So `theme` and `utilities` are imported by themselves and
-  `preflight.css` is left out; never the collected `tailwindcss`. v3:
-  `corePlugins: { preflight: false }`.
-- **A prefix.** `.flex`, `.p-4` and `.fixed` collide in both directions with whatever
-  the visited page defines.
-- **`source(none)`, on v4.** Automatic content detection scans the whole project, and `@source` *adds* to that rather than replacing it — so without this every class from your Phoenix pages is bundled into the stylesheet injected on every page. Point the `@source` glob at the script sources
-  (`assets/js/myelin/**/*.{js,ts}`), not at the esbuild output.
+- **Skip preflight.** Tailwind's reset (`*, ::before, ::after { box-sizing: border-box; margin: 0 }`, heading resets, `img { display: block }`) would alter every visited page. Import `theme` and `utilities` individually rather than `@import "tailwindcss"`. On v3, set `corePlugins: { preflight: false }`.
+- **Use a prefix.** Unprefixed utilities such as `.flex`, `.p-4`, and `.fixed` collide with the host page in both directions.
+- **Set `source(none)` on v4.** Automatic content detection scans the whole project, and `@source` adds to it rather than replacing it. Without `source(none)`, classes from your Phoenix templates end up in the injected stylesheet. Point `@source` at your script sources (`assets/js/myelin/**/*.{js,ts}`), not the esbuild output.
 
-Tailwind and esbuild are independent; the order does not matter as long as the glob
-sees the source.
-
+Tailwind and esbuild run independently; build order does not matter as long as Tailwind's `@source` glob points at the source files.
 
 ## Debugging
 
-Set `G_MESSAGES_DEBUG=myelin` in Cog's environment. The extension then logs
-where its configuration came from, which manifests it found, which were overridden,
-and every injection:
+Set `G_MESSAGES_DEBUG=myelin` in Cog's environment to log configuration sources, discovered manifests, overrides, and every injection:
 
 ```
 myelin-DEBUG: configuration from MYELIN_CONFIG
@@ -440,28 +377,26 @@ myelin-DEBUG: keyboard: injected keyboard.css
 myelin-DEBUG: keyboard: injected keyboard.js
 ```
 
-No output at all means the `.so` was not loaded — check that `--web-extensions-dir` points at a directory containing it.
+If nothing is logged, the `.so` was not loaded – verify that `--web-extensions-dir` points to the directory containing it.
 
-JavaScript exceptions are reported as warnings with a `myelin:///<id>/<file>`
-source URI, which is also what shows up in the remote inspector's Sources panel. A script that throws while setting up is caught and logged with its id, rather than silently abandoning the rest of its file.
+JavaScript exceptions are logged as warnings with a `myelin:///<id>/<file>` source URI, which also appears in the remote inspector's Sources panel. Setup errors are caught and logged with their script ID rather than failing silently.
 
-Watching a device is easiest through Cog's remote inspector: start it with
-`WEBKIT_INSPECTOR_HTTP_SERVER=0.0.0.0:9222` and open `http://<device>:9222` from a desktop browser.
+To inspect a running device, start Cog with `WEBKIT_INSPECTOR_HTTP_SERVER=0.0.0.0:9222` and open `http://<device>:9222` in a desktop browser.
 
-If nothing appears at all, put a minimal script in place first — a manifest matching `<all_urls>` plus a one-line `document.body.append(…)`. If that shows up, the loader is fine and the problem is in your script.
+If a script produces no visible effect, test with a minimal manifest matching `<all_urls>` and a one-line `document.body.append(…)`. Once that renders, you know the loader is working and the issue lies in the script itself.
 
 ## Development
 
 ```bash
-make check                        # host unit tests — no toolchain needed
-make -C test/c syntax             # compile the WebKit-facing code (needs GLib)
-mix test                          # Elixir side
-MIX_TARGET=<target> mix compile   # cross-compiles priv/webext/libmyelin.so
+make check                        # host unit tests (no cross-toolchain needed)
+make -C test/c syntax             # compile WebKit-facing code (needs GLib)
+mix test                          # Elixir tests
+MIX_TARGET=<target> mix compile   # cross-compile priv/webext/libmyelin.so
 ```
 
 ### Trying the scripts
 
-#### without a device
+#### Without a device
 
 ```bash
 mix myelin.harness
@@ -470,16 +405,16 @@ open http://127.0.0.1:8899/test/harness.html
 
 #### On a reTerminal DM
 
-[Myelin Demo](https://github.com/chromasurf/myelin_demo)
+See [myelin_demo](https://github.com/chromasurf/myelin_demo).
+
+---
+
+<img src="assets/images/fr_io_logo_signet_red.svg" alt="Formrausch" height="24" align="top"> `myelin` is part of [Chromasurf](https://www.chromasurf.com), built by [Formrausch](https://formrausch.com) – an independent design and engineering studio in Koblenz, Germany.
 
 ## License
 
-MIT. Vendored: [jsmn](https://github.com/zserge/jsmn) (MIT) in `c_src/vendor/jsmn.h`.
+`myelin` is released under the MIT license. It vendors [jsmn](https://github.com/zserge/jsmn) (MIT) in `c_src/vendor/jsmn.h`.
 
-The one script that bundles a font vendors a subset of it, SIL OFL 1.1, with the license beside it:
+`navbar` vendors a subset of [IBM Plex Mono](https://github.com/IBM/plex) (SIL OFL 1.1) in `priv/scripts/navbar/` alongside `font/OFL-IBMPlexMono.txt`.
 
-- [IBM Plex Mono](https://github.com/IBM/plex) in `priv/scripts/navbar/` —
-  `font/OFL-IBMPlexMono.txt`
-
-`screensaver` inlines the Nerves logo from
-[nerves-project.org](https://nerves-project.org).
+`screensaver` inlines the Nerves logo from [nerves-project.org](https://nerves-project.org).
